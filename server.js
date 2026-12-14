@@ -346,30 +346,39 @@ function cleanIPv4(ip) {
 
 // -------------------------------------------------- SANS ISC / DShield
 
+const DSHIELD_MAX = 300;
+const DSHIELD_PER_COUNTRY = 25;
+
 async function fetchDShield() {
   const day = (offset) => new Date(Date.now() - offset * 24 * HOUR).toISOString().slice(0, 10);
   let rows = [];
   for (const d of [day(0), day(1)]) {
-    const json = await getJSON(`https://isc.sans.edu/api/sources/attacks/300/${d}?json`);
+    const json = await getJSON(`https://isc.sans.edu/api/sources/attacks/1000/${d}?json`);
     rows = (Array.isArray(json) ? json : Object.values(json || {})).filter((r) => r && typeof r === 'object' && (r.ip || r.source));
     if (rows.length >= 50) break; // early in the day, use yesterday's list instead
   }
   const out = [];
+  const perCountry = {};
   for (const r of rows) {
+    if (out.length >= DSHIELD_MAX) break;
     const ip = cleanIPv4(r.ip || r.source);
     if (!ip) continue;
     const code = await ipCountry(ip);
     const from = locate(code, ip);
     if (!from) continue;
-    const attacks = Number(r.attacks || r.count || 0);
-    const targets = Number(r.count || 0);
+    // Keep a few countries from filling the globe on their own.
+    perCountry[from.code] = (perCountry[from.code] || 0) + 1;
+    if (perCountry[from.code] > DSHIELD_PER_COUNTRY) continue;
+    // In DShield's data, "count" is reports and "attacks" is targets hit.
+    const reports = Number(r.count || 0);
+    const targets = Number(r.attacks || 0);
     const details = {
       'Attack type': 'Scanning / attacking honeypot sensors',
       'IP address': ip,
       Country: from.name,
     };
-    if (attacks) details['Attacks recorded'] = attacks.toLocaleString('en-US');
-    if (targets && targets !== attacks) details['Targets hit'] = targets.toLocaleString('en-US');
+    if (reports) details['Reports'] = reports.toLocaleString('en-US');
+    if (targets) details['Targets hit'] = targets.toLocaleString('en-US');
     if (r.firstseen) details['First seen'] = r.firstseen;
     if (r.lastseen) details['Last seen'] = r.lastseen;
     details.Source = 'SANS Internet Storm Center (DShield)';
