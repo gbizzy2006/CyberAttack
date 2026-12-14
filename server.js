@@ -97,8 +97,16 @@ async function refresh(name, fn) {
 
 const RADAR = 'https://api.cloudflare.com/client/v4/radar';
 
-async function radarPairs(layer) {
-  const url = `${RADAR}/attacks/${layer}/top/attacks?dateRange=1h&limit=40&limitPerLocation=4&format=json`;
+// Window for each request: the last hour, or the last 24 hours as a fallback.
+function radarWindow(hourly) {
+  if (!hourly) return 'dateRange=1d';
+  const end = new Date(Math.floor(Date.now() / MIN) * MIN);
+  const start = new Date(end.getTime() - HOUR);
+  return `dateStart=${start.toISOString().replace(/\.\d{3}Z$/, 'Z')}&dateEnd=${end.toISOString().replace(/\.\d{3}Z$/, 'Z')}`;
+}
+
+async function radarPairs(layer, hourly) {
+  const url = `${RADAR}/attacks/${layer}/top/attacks?${radarWindow(hourly)}&limit=40&limitPerLocation=4&format=json`;
   const json = await getJSON(url, { Authorization: `Bearer ${CF_RADAR_TOKEN}` });
   const rows = (json.result && (json.result.top_0 || json.result.top)) || [];
   return rows.map((r) => ({
@@ -132,7 +140,15 @@ let radarDiagnosed = false;
 async function fetchRadar() {
   if (!CF_RADAR_TOKEN) throw new Error('CF_RADAR_TOKEN is not set');
   try {
-    return await fetchRadarLayers();
+    try {
+      const hourly = await fetchRadarLayers(true);
+      if (hourly.length) return hourly;
+      console.error('[radar] last hour returned no data, using last 24 hours');
+    } catch (err) {
+      if (/HTTP 40[13]/.test(err.message)) throw err;
+      console.error(`[radar] last hour failed (${err.message}), using last 24 hours`);
+    }
+    return await fetchRadarLayers(false);
   } catch (err) {
     if (/HTTP 40[13]/.test(err.message) && !radarDiagnosed) {
       radarDiagnosed = true;
@@ -142,7 +158,7 @@ async function fetchRadar() {
   }
 }
 
-async function fetchRadarLayers() {
+async function fetchRadarLayers(hourly) {
   const events = [];
   const layers = [
     ['layer7', 'DDoS / web attack (Layer 7)', 'HTTP requests mitigated by Cloudflare as attacks'],
@@ -151,7 +167,7 @@ async function fetchRadarLayers() {
   for (const [layer, type, desc] of layers) {
     let pairs;
     try {
-      pairs = await radarPairs(layer);
+      pairs = await radarPairs(layer, hourly);
     } catch (err) {
       // Keep the other layer if one of them fails.
       console.error(`[radar] ${layer}: ${err.message}`);
@@ -175,7 +191,7 @@ async function fetchRadarLayers() {
           'Origin country': from.name,
           'Target country': to.name,
           'Share of global attack traffic': `${p.share.toFixed(2)}%`,
-          'Time window': 'Last hour',
+          'Time window': hourly ? 'Last hour' : 'Last 24 hours',
           'What this means': desc,
           Source: 'Cloudflare Radar',
         },
@@ -333,8 +349,16 @@ function every(ms, fn) {
 if (!DEMO) {
   every(10 * MIN, () => refresh('radar', fetchRadar));
   every(30 * MIN, () => refresh('feodo', fetchFeodo));
-  // Every 6 hours keeps us within AbuseIPDB's free daily limits.
-  every(6 * HOUR, () => refresh('abuseipdb', fetchAbuse));
+  // Every 6 hours keeps us within AbuseIPDB's free daily limits. If a
+  // download fails (for example the daily limit after several restarts),
+  // try again in an hour.
+  let abuseRetry = null;
+  const abuse = async () => {
+    clearTimeout(abuseRetry);
+    await refresh('abuseipdb', fetchAbuse);
+    if (store.abuseipdb.error) abuseRetry = setTimeout(abuse, HOUR).unref();
+  };
+  every(6 * HOUR, abuse);
 }
 
 // ------------------------------------------------------------------- web
@@ -355,7 +379,7 @@ app.get('/api/events', (req, res) => {
     : [...store.radar.events, ...store.abuseipdb.events, ...store.feodo.events];
   const sources = {};
   for (const [k, v] of Object.entries(store)) {
-    sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error };
+    sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error, error: v.error ? v.error.slice(0, 300) : undefined };
   }
   res.set('Cache-Control', 'public, max-age=60');
   res.json({ demo: DEMO, generated: new Date().toISOString(), sources, events });
