@@ -6,7 +6,7 @@ A live 3D globe of cyber attack activity around the world, at **cyberglobalthrea
 
 | Feed | What it shows | Refresh |
 |---|---|---|
-| Cloudflare Radar | Top DDoS attack routes (origin → target country), last 24 hours | every 15 min |
+| Cloudflare Radar | Top DDoS attack routes (origin → target country), last hour | every 10 min |
 | AbuseIPDB | Recently reported attacking IP addresses, with attack type, ISP and report counts | every 6 hours (free plan limit) |
 | abuse.ch Feodo Tracker | Botnet command-and-control servers | every 30 min |
 

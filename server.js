@@ -98,7 +98,7 @@ async function refresh(name, fn) {
 const RADAR = 'https://api.cloudflare.com/client/v4/radar';
 
 async function radarPairs(layer) {
-  const url = `${RADAR}/attacks/${layer}/top/attacks?dateRange=1d&limit=40&limitPerLocation=4&format=json`;
+  const url = `${RADAR}/attacks/${layer}/top/attacks?dateRange=1h&limit=40&limitPerLocation=4&format=json`;
   const json = await getJSON(url, { Authorization: `Bearer ${CF_RADAR_TOKEN}` });
   const rows = (json.result && (json.result.top_0 || json.result.top)) || [];
   return rows.map((r) => ({
@@ -175,7 +175,7 @@ async function fetchRadarLayers() {
           'Origin country': from.name,
           'Target country': to.name,
           'Share of global attack traffic': `${p.share.toFixed(2)}%`,
-          'Time window': 'Last 24 hours',
+          'Time window': 'Last hour',
           'What this means': desc,
           Source: 'Cloudflare Radar',
         },
@@ -331,7 +331,7 @@ function every(ms, fn) {
 }
 
 if (!DEMO) {
-  every(15 * MIN, () => refresh('radar', fetchRadar));
+  every(10 * MIN, () => refresh('radar', fetchRadar));
   every(30 * MIN, () => refresh('feodo', fetchFeodo));
   // Every 6 hours keeps us within AbuseIPDB's free daily limits.
   every(6 * HOUR, () => refresh('abuseipdb', fetchAbuse));
