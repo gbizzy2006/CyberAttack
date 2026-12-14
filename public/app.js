@@ -1,4 +1,14 @@
-'use strict';
+// three.js is used only for our own day/night layer; the globe library
+// keeps its own built-in copy.
+import * as THREE from '/vendor/three/three.module.js';
+
+await new Promise((resolve, reject) => {
+  const tag = document.createElement('script');
+  tag.src = '/vendor/globe.gl.min.js';
+  tag.onload = resolve;
+  tag.onerror = reject;
+  document.head.append(tag);
+});
 
 const COLORS = { radar: '#ff8a3d', abuseipdb: '#ff3b6b', feodo: '#b46bff', dshield: '#2ee6a6', blocklist: '#ffd23d' };
 const SOURCE_NAMES = {
@@ -18,9 +28,13 @@ let rings = [];
 // ------------------------------------------------------------------ globe
 
 const el = document.getElementById('globe');
+// NASA Blue Marble map tiles: more detail loads as you zoom in.
+const NASA_TILES = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8';
+
 const globe = new Globe(el)
-  .globeImageUrl('/img/earth-night.jpg')
-  .bumpImageUrl('/img/earth-topology.png')
+  .globeImageUrl('/img/earth-day.jpg')
+  .globeTileEngineUrl((x, y, l) => `${NASA_TILES}/${l}/${y}/${x}.jpeg`)
+  .globeTileEngineMaxLevel(8)
   .backgroundImageUrl('/img/night-sky.png')
   .atmosphereColor('#3ee0ff')
   .atmosphereAltitude(0.18)
@@ -58,6 +72,76 @@ globe.controls().autoRotate = true;
 globe.controls().autoRotateSpeed = 0.35;
 globe.pointOfView({ lat: 25, lng: 10, altitude: 2.3 });
 el.addEventListener('pointerdown', () => { globe.controls().autoRotate = false; });
+
+// ------------------------------------------------------- day and night
+// Works out where the sun is overhead right now, then darkens the other
+// half of the Earth and shows its city lights.
+
+function sunPosition(date) {
+  const rad = Math.PI / 180;
+  const d = date / 864e5 - 10957.5; // days since 1 Jan 2000, 12:00 UTC
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 0.00000036 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / rad;
+  const lat = Math.asin(Math.sin(e) * Math.sin(L)) / rad;
+  const gmst = (((18.697374558 + 24.06570982441908 * d) % 24) + 24) % 24;
+  const lng = ((((ra - gmst * 15) % 360) + 540) % 360) - 180;
+  return { lat, lng };
+}
+
+const nightTexture = new THREE.TextureLoader().load('/img/earth-night.jpg');
+nightTexture.generateMipmaps = false;
+nightTexture.minFilter = THREE.LinearFilter;
+
+const nightMaterial = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: {
+    nightTexture: { value: nightTexture },
+    sunDirection: { value: new THREE.Vector3(1, 0, 0) },
+  },
+  vertexShader: `
+    varying vec3 vPos;
+    void main() {
+      vPos = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D nightTexture;
+    uniform vec3 sunDirection;
+    varying vec3 vPos;
+    void main() {
+      vec3 n = normalize(vPos);
+      float lat = degrees(asin(clamp(n.y, -1.0, 1.0)));
+      float lng = 90.0 - degrees(atan(n.z, n.x));
+      vec2 uv = vec2(fract((lng + 180.0) / 360.0), (lat + 90.0) / 180.0);
+      float sun = dot(n, sunDirection);
+      float night = 1.0 - smoothstep(-0.12, 0.06, sun);
+      vec3 lights = texture2D(nightTexture, uv).rgb * 1.3;
+      gl_FragColor = vec4(lights, night * 0.93);
+    }
+  `,
+});
+
+const nightLayer = new THREE.Mesh(
+  new THREE.SphereGeometry(globe.getGlobeRadius() * 1.0008, 160, 80),
+  nightMaterial,
+);
+globe.scene().add(nightLayer);
+
+const clock = document.getElementById('clock');
+function updateSun() {
+  const now = new Date();
+  const s = sunPosition(now);
+  const p = globe.getCoords(s.lat, s.lng, 0);
+  nightMaterial.uniforms.sunDirection.value.set(p.x, p.y, p.z).normalize();
+  clock.textContent = `(${now.toISOString().slice(11, 16)} UTC)`;
+}
+updateSun();
+setInterval(updateSun, 30 * 1000);
 
 function resize() { globe.width(window.innerWidth).height(window.innerHeight); }
 window.addEventListener('resize', resize);

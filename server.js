@@ -352,11 +352,19 @@ const DSHIELD_PER_COUNTRY = 25;
 async function fetchDShield() {
   const day = (offset) => new Date(Date.now() - offset * 24 * HOUR).toISOString().slice(0, 10);
   let rows = [];
-  for (const d of [day(0), day(1)]) {
-    const json = await getJSON(`https://isc.sans.edu/api/sources/attacks/1000/${d}?json`);
-    rows = (Array.isArray(json) ? json : Object.values(json || {})).filter((r) => r && typeof r === 'object' && (r.ip || r.source));
-    if (rows.length >= 50) break; // early in the day, use yesterday's list instead
+  let shape = '';
+  // Ask for a long list first; fall back to shorter ones and to yesterday
+  // (early in the day today's list is still short).
+  search: for (const d of [day(0), day(1)]) {
+    for (const n of [1000, 500, 300]) {
+      const json = await getJSON(`https://isc.sans.edu/api/sources/attacks/${n}/${d}?json`);
+      rows = (Array.isArray(json) ? json : Object.values(json || {}))
+        .filter((r) => r && typeof r === 'object' && (r.ip || r.source));
+      shape = JSON.stringify(json).slice(0, 120);
+      if (rows.length >= 50) break search;
+    }
   }
+  if (!rows.length) throw new Error(`DShield returned no addresses: ${shape}`);
   const out = [];
   const perCountry = {};
   for (const r of rows) {
@@ -394,6 +402,7 @@ async function fetchDShield() {
       link: `https://isc.sans.edu/ipinfo/${encodeURIComponent(ip)}`,
     });
   }
+  if (!out.length) throw new Error('DShield addresses could not be placed on the map');
   return out;
 }
 
@@ -537,6 +546,7 @@ app.get('/healthz', (req, res) => res.send('ok'));
 
 const nm = path.join(__dirname, 'node_modules');
 app.use('/vendor/globe.gl.min.js', express.static(path.join(nm, 'globe.gl/dist/globe.gl.min.js'), { maxAge: '7d' }));
+app.use('/vendor/three', express.static(path.join(nm, 'three/build'), { maxAge: '7d' }));
 app.use('/img', express.static(path.join(nm, 'three-globe/example/img'), { maxAge: '7d' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '5m' }));
 
