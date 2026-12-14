@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyber Global Threat: Live Attack Map</title>
+  <meta name="description" content="A live 3D globe of cyber attack activity around the world, built from public threat intelligence feeds.">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="globe"></div>
+
+  <header class="panel brand">
+    <h1>CYBER<span>GLOBAL</span>THREAT</h1>
+    <p class="sub"><span class="dot"></span> Live attack activity map</p>
+    <div class="stats">
+      <div><b id="stat-total">0</b><small>active threats</small></div>
+      <div><b id="stat-countries">0</b><small>countries</small></div>
+      <div><b id="stat-shown">0</b><small>shown this visit</small></div>
+    </div>
+    <ul class="legend">
+      <li><i style="--c:var(--radar)"></i>DDoS traffic (Cloudflare Radar) <em id="src-radar"></em></li>
+      <li><i style="--c:var(--abuse)"></i>Attacking IPs (AbuseIPDB) <em id="src-abuseipdb"></em></li>
+      <li><i style="--c:var(--feodo)"></i>Botnet servers (abuse.ch) <em id="src-feodo"></em></li>
+    </ul>
+    <p id="demo-banner" hidden>DEMO DATA: sample events for testing, not real attacks.</p>
+  </header>
+
+  <aside class="panel feed">
+    <h2>Live feed</h2>
+    <ol id="feed"></ol>
+  </aside>
+
+  <aside class="panel details" id="details" hidden>
+    <button class="close" id="details-close" aria-label="Close">&times;</button>
+    <p class="tag" id="details-source"></p>
+    <h2 id="details-title"></h2>
+    <dl id="details-list"></dl>
+    <a id="details-link" target="_blank" rel="noopener noreferrer" hidden>View full report &rarr;</a>
+  </aside>
+
+  <footer class="note">
+    Click any pin for details. Data refreshes every few minutes from public feeds; the animation replays recent activity.
+  </footer>
+
+  <script src="/vendor/globe.gl.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

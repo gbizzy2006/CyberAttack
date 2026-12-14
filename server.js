@@ -1,0 +1,333 @@
+'use strict';
+
+// Cyber Global Threat: collects recent attack activity from public threat
+// feeds and serves it, together with the 3D globe page, from one place.
+
+const path = require('path');
+const express = require('express');
+const countries = require('world-countries');
+
+const PORT = process.env.PORT || 3000;
+const CF_RADAR_TOKEN = process.env.CF_RADAR_TOKEN || '';
+const ABUSEIPDB_KEY = process.env.ABUSEIPDB_KEY || '';
+const DEMO = process.env.DEMO === '1';
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+// ---------------------------------------------------------------- countries
+
+const COUNTRY = {};
+for (const c of countries) {
+  if (c.cca2 && Array.isArray(c.latlng) && c.latlng.length === 2) {
+    COUNTRY[c.cca2.toUpperCase()] = {
+      name: c.name.common,
+      lat: c.latlng[0],
+      lng: c.latlng[1],
+      area: c.area || 1000,
+    };
+  }
+}
+
+// Small, stable offset so pins in one country don't sit on top of each
+// other and don't jump around between refreshes.
+function hash(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function locate(code, seed) {
+  const c = COUNTRY[String(code || '').toUpperCase()];
+  if (!c) return null;
+  const h = hash(String(seed));
+  const spread = Math.min(6, Math.max(0.3, Math.sqrt(c.area) / 250));
+  const dLat = (((h & 0xffff) / 0xffff) - 0.5) * spread;
+  const dLng = ((((h >>> 16) & 0xffff) / 0xffff) - 0.5) * spread * 1.4;
+  return {
+    code: code.toUpperCase(),
+    name: c.name,
+    lat: Math.max(-85, Math.min(85, c.lat + dLat)),
+    lng: c.lng + dLng,
+  };
+}
+
+// --------------------------------------------------------------- data store
+
+const store = {
+  radar: { events: [], updated: null, error: null },
+  abuseipdb: { events: [], updated: null, error: null },
+  feodo: { events: [], updated: null, error: null },
+};
+
+async function getJSON(url, headers = {}) {
+  const res = await fetch(url, {
+    headers: { Accept: 'application/json', 'User-Agent': 'cyber-global-threat/1.0', ...headers },
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status} from ${new URL(url).host}: ${body.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
+async function refresh(name, fn) {
+  try {
+    const events = await fn();
+    store[name].events = events;
+    store[name].updated = new Date().toISOString();
+    store[name].error = null;
+    console.log(`[${name}] ${events.length} events`);
+  } catch (err) {
+    store[name].error = err.message;
+    console.error(`[${name}] ${err.message}`);
+  }
+}
+
+// ------------------------------------------------------- Cloudflare Radar
+
+const RADAR = 'https://api.cloudflare.com/client/v4/radar';
+
+async function radarPairs(layer) {
+  const url = `${RADAR}/attacks/${layer}/top/attacks?dateRange=1d&limit=40&limitPerLocation=4&format=json`;
+  const json = await getJSON(url, { Authorization: `Bearer ${CF_RADAR_TOKEN}` });
+  const rows = (json.result && (json.result.top_0 || json.result.top)) || [];
+  return rows.map((r) => ({
+    from: r.originCountryAlpha2,
+    to: r.targetCountryAlpha2,
+    share: Number(r.value),
+  }));
+}
+
+async function fetchRadar() {
+  if (!CF_RADAR_TOKEN) throw new Error('CF_RADAR_TOKEN is not set');
+  const events = [];
+  const layers = [
+    ['layer7', 'DDoS / web attack (Layer 7)', 'HTTP requests mitigated by Cloudflare as attacks'],
+    ['layer3', 'Network DDoS (Layer 3/4)', 'Network-layer DDoS traffic seen by Cloudflare'],
+  ];
+  for (const [layer, type, desc] of layers) {
+    let pairs;
+    try {
+      pairs = await radarPairs(layer);
+    } catch (err) {
+      // Keep the other layer if one of them fails.
+      console.error(`[radar] ${layer}: ${err.message}`);
+      if (layer === 'layer7') throw err;
+      continue;
+    }
+    for (const p of pairs) {
+      const from = locate(p.from, `radar-${layer}-${p.from}-${p.to}`);
+      const to = locate(p.to, `radar-to-${p.to}`);
+      if (!from || !to) continue;
+      events.push({
+        id: `radar-${layer}-${p.from}-${p.to}`,
+        source: 'radar',
+        type,
+        weight: Math.max(0.5, p.share),
+        from,
+        to,
+        time: new Date().toISOString(),
+        details: {
+          'Attack type': type,
+          'Origin country': from.name,
+          'Target country': to.name,
+          'Share of global attack traffic': `${p.share.toFixed(2)}%`,
+          'Time window': 'Last 24 hours',
+          'What this means': desc,
+          Source: 'Cloudflare Radar',
+        },
+      });
+    }
+  }
+  return events;
+}
+
+// ----------------------------------------------------------------- AbuseIPDB
+
+const ABUSE_CATEGORIES = {
+  1: 'DNS Compromise', 2: 'DNS Poisoning', 3: 'Fraud Orders', 4: 'DDoS Attack',
+  5: 'FTP Brute-Force', 6: 'Ping of Death', 7: 'Phishing', 8: 'Fraud VoIP',
+  9: 'Open Proxy', 10: 'Web Spam', 11: 'Email Spam', 12: 'Blog Spam',
+  13: 'VPN IP', 14: 'Port Scan', 15: 'Hacking', 16: 'SQL Injection',
+  17: 'Spoofing', 18: 'Brute-Force', 19: 'Bad Web Bot', 20: 'Exploited Host',
+  21: 'Web App Attack', 22: 'SSH', 23: 'IoT Targeted',
+};
+
+const ABUSE = 'https://api.abuseipdb.com/api/v2';
+// Free plan: 5 blacklist downloads and 1,000 IP checks per day.
+const ABUSE_LIST_SIZE = 400;
+const ABUSE_DETAIL_COUNT = 120;
+const abuseDetails = new Map();
+
+async function fetchAbuse() {
+  if (!ABUSEIPDB_KEY) throw new Error('ABUSEIPDB_KEY is not set');
+  const headers = { Key: ABUSEIPDB_KEY };
+  const list = await getJSON(`${ABUSE}/blacklist?confidenceMinimum=90&limit=${ABUSE_LIST_SIZE}`, headers);
+  const rows = (list.data || []).filter((r) => r.countryCode);
+
+  // Most recently reported first, then look up details for the top ones.
+  rows.sort((a, b) => String(b.lastReportedAt).localeCompare(String(a.lastReportedAt)));
+  abuseDetails.clear();
+  for (const r of rows.slice(0, ABUSE_DETAIL_COUNT)) {
+    try {
+      const info = await getJSON(
+        `${ABUSE}/check?ipAddress=${encodeURIComponent(r.ipAddress)}&maxAgeInDays=30&verbose`,
+        headers,
+      );
+      abuseDetails.set(r.ipAddress, info.data || {});
+    } catch (err) {
+      if (/HTTP 429/.test(err.message)) break; // daily limit reached
+    }
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+
+  return rows.map((r) => {
+    const from = locate(r.countryCode, r.ipAddress);
+    if (!from) return null;
+    const d = abuseDetails.get(r.ipAddress) || {};
+    const counts = {};
+    for (const rep of (d.reports || []).slice(0, 200)) {
+      for (const c of rep.categories || []) counts[c] = (counts[c] || 0) + 1;
+    }
+    const cats = Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([c]) => ABUSE_CATEGORIES[c])
+      .filter(Boolean);
+    const type = cats[0] || 'Malicious IP';
+    const details = {
+      'Attack type': cats.length ? cats.join(', ') : 'Reported malicious activity',
+      'IP address': r.ipAddress,
+      Country: from.name,
+      'Abuse confidence': `${r.abuseConfidenceScore}%`,
+      'Last reported': r.lastReportedAt,
+    };
+    if (d.isp) details.ISP = d.isp;
+    if (d.domain) details.Domain = d.domain;
+    if (d.usageType) details['Usage type'] = d.usageType;
+    if (d.totalReports != null) details['Reports (30 days)'] = String(d.totalReports);
+    if (d.numDistinctUsers != null) details['Reported by'] = `${d.numDistinctUsers} different users`;
+    details.Source = 'AbuseIPDB';
+    return {
+      id: `abuse-${r.ipAddress}`,
+      source: 'abuseipdb',
+      type,
+      weight: 1,
+      from,
+      to: null,
+      time: r.lastReportedAt,
+      details,
+      link: `https://www.abuseipdb.com/check/${encodeURIComponent(r.ipAddress)}`,
+    };
+  }).filter(Boolean);
+}
+
+// ------------------------------------------------------- abuse.ch Feodo
+
+async function fetchFeodo() {
+  const rows = await getJSON('https://feodotracker.abuse.ch/downloads/ipblocklist.json');
+  return (Array.isArray(rows) ? rows : []).map((r) => {
+    const from = locate(r.country, r.ip_address);
+    if (!from) return null;
+    const details = {
+      'Attack type': `Botnet command server (${r.malware || 'unknown malware'})`,
+      'IP address': `${r.ip_address}${r.port ? ':' + r.port : ''}`,
+      Country: from.name,
+      Malware: r.malware || 'Unknown',
+      Status: r.status || 'unknown',
+      'First seen': r.first_seen,
+      'Last online': r.last_online,
+    };
+    if (r.as_name) details.Network = `${r.as_name}${r.as_number ? ' (AS' + r.as_number + ')' : ''}`;
+    if (r.hostname) details.Hostname = r.hostname;
+    details.Source = 'abuse.ch Feodo Tracker';
+    return {
+      id: `feodo-${r.ip_address}-${r.port}`,
+      source: 'feodo',
+      type: `Botnet C2: ${r.malware || 'unknown'}`,
+      weight: 1,
+      from,
+      to: null,
+      time: r.last_online || r.first_seen,
+      details,
+      link: `https://feodotracker.abuse.ch/browse/host/${encodeURIComponent(r.ip_address)}/`,
+    };
+  }).filter(Boolean);
+}
+
+// ------------------------------------------------------------ demo data
+// Only used when DEMO=1 (for local testing). Clearly flagged in the page.
+
+function demoEvents() {
+  const codes = ['US', 'CN', 'RU', 'BR', 'IN', 'DE', 'NL', 'VN', 'ID', 'FR', 'GB', 'KR', 'JP', 'UA', 'IR', 'SG'];
+  const out = [];
+  for (let i = 0; i < 160; i++) {
+    const a = codes[i % codes.length];
+    const b = codes[(i * 7 + 3) % codes.length];
+    const from = locate(a, `demo-${i}`);
+    const to = i % 3 === 0 ? locate(b, `demo-to-${b}`) : null;
+    out.push({
+      id: `demo-${i}`,
+      source: ['radar', 'abuseipdb', 'feodo'][i % 3],
+      type: ['DDoS Attack', 'Brute-Force', 'Port Scan', 'Botnet C2', 'Web App Attack'][i % 5],
+      weight: 1 + (i % 4),
+      from,
+      to: to && to.code !== from.code ? to : null,
+      time: new Date(Date.now() - i * 60000).toISOString(),
+      details: { 'Attack type': 'Demo event', Country: from.name, Note: 'Sample data for testing only', Source: 'Demo' },
+    });
+  }
+  return out;
+}
+
+// -------------------------------------------------------------- scheduler
+
+function every(ms, fn) {
+  fn();
+  setInterval(fn, ms).unref();
+}
+
+if (!DEMO) {
+  every(15 * MIN, () => refresh('radar', fetchRadar));
+  every(30 * MIN, () => refresh('feodo', fetchFeodo));
+  // Every 6 hours keeps us within AbuseIPDB's free daily limits.
+  every(6 * HOUR, () => refresh('abuseipdb', fetchAbuse));
+}
+
+// ------------------------------------------------------------------- web
+
+const app = express();
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+app.get('/api/events', (req, res) => {
+  const events = DEMO
+    ? demoEvents()
+    : [...store.radar.events, ...store.abuseipdb.events, ...store.feodo.events];
+  const sources = {};
+  for (const [k, v] of Object.entries(store)) {
+    sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error };
+  }
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json({ demo: DEMO, generated: new Date().toISOString(), sources, events });
+});
+
+app.get('/healthz', (req, res) => res.send('ok'));
+
+const nm = path.join(__dirname, 'node_modules');
+app.use('/vendor/globe.gl.min.js', express.static(path.join(nm, 'globe.gl/dist/globe.gl.min.js'), { maxAge: '7d' }));
+app.use('/img', express.static(path.join(nm, 'three-globe/example/img'), { maxAge: '7d' }));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '5m' }));
+
+app.listen(PORT, () => console.log(`Listening on port ${PORT}${DEMO ? ' (demo data)' : ''}`));

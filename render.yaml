@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: cyber-global-threat
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CF_RADAR_TOKEN
+        sync: false
+      - key: ABUSEIPDB_KEY
+        sync: false
