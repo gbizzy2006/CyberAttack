@@ -193,7 +193,7 @@ function esc(s) {
 
 // "Santa Clara, United States", or just the country if the city isn't known.
 function place(p) {
-  return p.city ? `${p.city}, ${p.name}` : p.name;
+  return p.city && p.city !== p.name ? `${p.city}, ${p.name}` : p.name;
 }
 
 function tip(d) {
