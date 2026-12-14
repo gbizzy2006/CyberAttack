@@ -8,7 +8,12 @@ const express = require('express');
 const countries = require('world-countries');
 
 const PORT = process.env.PORT || 3000;
-const CF_RADAR_TOKEN = (process.env.CF_RADAR_TOKEN || '').trim();
+// Tolerate common paste mistakes: spaces, quotes, or a leading "Bearer ".
+const CF_RADAR_TOKEN = (process.env.CF_RADAR_TOKEN || '')
+  .trim()
+  .replace(/^["']|["']$/g, '')
+  .replace(/^Bearer\s+/i, '')
+  .trim();
 const ABUSEIPDB_KEY = (process.env.ABUSEIPDB_KEY || '').trim();
 const DEMO = process.env.DEMO === '1';
 
@@ -103,8 +108,41 @@ async function radarPairs(layer) {
   }));
 }
 
+// Ask Cloudflare why a token was refused, and log the answer (never the token).
+async function diagnoseRadarToken() {
+  const shape = `length ${CF_RADAR_TOKEN.length}, ` +
+    (/^[A-Za-z0-9_\-]+$/.test(CF_RADAR_TOKEN) ? 'characters look normal' : 'contains unexpected characters');
+  try {
+    const res = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+      headers: { Authorization: `Bearer ${CF_RADAR_TOKEN}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await res.json().catch(() => ({}));
+    const status = body.result && body.result.status;
+    const msgs = (body.errors || []).map((e) => `${e.code} ${e.message}`).join('; ');
+    console.error(`[radar] token check: ${shape}; verify HTTP ${res.status}` +
+      (status ? `, token status "${status}"` : '') + (msgs ? `, errors: ${msgs}` : ''));
+  } catch (err) {
+    console.error(`[radar] token check failed: ${err.message} (${shape})`);
+  }
+}
+
+let radarDiagnosed = false;
+
 async function fetchRadar() {
   if (!CF_RADAR_TOKEN) throw new Error('CF_RADAR_TOKEN is not set');
+  try {
+    return await fetchRadarLayers();
+  } catch (err) {
+    if (/HTTP 40[13]/.test(err.message) && !radarDiagnosed) {
+      radarDiagnosed = true;
+      await diagnoseRadarToken();
+    }
+    throw err;
+  }
+}
+
+async function fetchRadarLayers() {
   const events = [];
   const layers = [
     ['layer7', 'DDoS / web attack (Layer 7)', 'HTTP requests mitigated by Cloudflare as attacks'],
