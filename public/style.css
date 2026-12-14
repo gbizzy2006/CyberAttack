@@ -7,6 +7,8 @@
   --radar: #ff8a3d;
   --abuse: #ff3b6b;
   --feodo: #b46bff;
+  --dshield: #2ee6a6;
+  --blocklist: #ffd23d;
   --accent: #3ee0ff;
 }
 * { box-sizing: border-box; }

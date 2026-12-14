@@ -9,6 +9,11 @@ A live 3D globe of cyber attack activity around the world, at **cyberglobalthrea
 | Cloudflare Radar | Top DDoS attack routes (origin → target country), last hour | every 10 min |
 | AbuseIPDB | Recently reported attacking IP addresses, with attack type, ISP and report counts | every 6 hours (free plan limit) |
 | abuse.ch Feodo Tracker | Botnet command-and-control servers | every 30 min |
+| SANS Internet Storm Center (DShield) | IPs attacking honeypot sensors worldwide, with attack counts | every 30 min |
+| blocklist.de | IPs caught brute-forcing SSH, logins, mail, FTP and web servers (last 48 hours) | every 30 min |
+
+Countries for DShield and blocklist.de IPs come from the free, public-domain
+[ip-location-db](https://github.com/sapics/ip-location-db) database bundled with the app.
 
 The pins are placed by country, because the feeds do not give exact locations.
 The animation replays this recent activity; it is not a packet-by-packet stream.

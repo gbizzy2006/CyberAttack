@@ -1,7 +1,10 @@
 'use strict';
 
-const COLORS = { radar: '#ff8a3d', abuseipdb: '#ff3b6b', feodo: '#b46bff' };
-const SOURCE_NAMES = { radar: 'Cloudflare Radar', abuseipdb: 'AbuseIPDB', feodo: 'abuse.ch Feodo Tracker' };
+const COLORS = { radar: '#ff8a3d', abuseipdb: '#ff3b6b', feodo: '#b46bff', dshield: '#2ee6a6', blocklist: '#ffd23d' };
+const SOURCE_NAMES = {
+  radar: 'Cloudflare Radar', abuseipdb: 'AbuseIPDB', feodo: 'abuse.ch Feodo Tracker',
+  dshield: 'SANS Internet Storm Center', blocklist: 'blocklist.de',
+};
 const REFRESH_MS = 2 * 60 * 1000;
 const TICK_MS = 900;
 const FEED_MAX = 40;

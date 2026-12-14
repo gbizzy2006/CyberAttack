@@ -17,8 +17,10 @@
   },
   "homepage": "https://github.com/gbizzy2006/cyberattack#readme",
   "dependencies": {
+    "@ip-location-db/geo-whois-asn-country-mmdb": "^2.3.2026061719",
     "express": "^4.22.3",
     "globe.gl": "^2.46.2",
+    "maxmind": "^5.1.1",
     "three-globe": "^2.45.7",
     "world-countries": "^5.1.0"
   },

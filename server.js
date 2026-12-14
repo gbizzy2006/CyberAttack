@@ -6,6 +6,7 @@
 const path = require('path');
 const express = require('express');
 const countries = require('world-countries');
+const maxmind = require('maxmind');
 
 const PORT = process.env.PORT || 3000;
 // Tolerate common paste mistakes: spaces, quotes, or a leading "Bearer ".
@@ -66,6 +67,8 @@ const store = {
   radar: { events: [], updated: null, error: null },
   abuseipdb: { events: [], updated: null, error: null },
   feodo: { events: [], updated: null, error: null },
+  dshield: { events: [], updated: null, error: null },
+  blocklist: { events: [], updated: null, error: null },
 };
 
 async function getJSON(url, headers = {}) {
@@ -314,6 +317,140 @@ async function fetchFeodo() {
   }).filter(Boolean);
 }
 
+// --------------------------------------------------- IP -> country lookup
+// Free public-domain (CC0) database, bundled with the app, no limits.
+
+let ipdb = null;
+async function ipCountry(ip) {
+  if (!ipdb) {
+    ipdb = await maxmind.open(
+      require.resolve('@ip-location-db/geo-whois-asn-country-mmdb/geo-whois-asn-country.mmdb'),
+    );
+  }
+  try {
+    const r = ipdb.get(ip);
+    return r && r.country_code;
+  } catch {
+    return null;
+  }
+}
+
+// DShield pads addresses ("045.148.010.062"); turn them back into normal ones.
+function cleanIPv4(ip) {
+  const parts = String(ip || '').trim().split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map((n) => parseInt(n, 10));
+  if (nums.some((n) => !(n >= 0 && n <= 255))) return null;
+  return nums.join('.');
+}
+
+// -------------------------------------------------- SANS ISC / DShield
+
+async function fetchDShield() {
+  const day = (offset) => new Date(Date.now() - offset * 24 * HOUR).toISOString().slice(0, 10);
+  let rows = [];
+  for (const d of [day(0), day(1)]) {
+    const json = await getJSON(`https://isc.sans.edu/api/sources/attacks/300/${d}?json`);
+    rows = (Array.isArray(json) ? json : Object.values(json || {})).filter((r) => r && typeof r === 'object' && (r.ip || r.source));
+    if (rows.length >= 50) break; // early in the day, use yesterday's list instead
+  }
+  const out = [];
+  for (const r of rows) {
+    const ip = cleanIPv4(r.ip || r.source);
+    if (!ip) continue;
+    const code = await ipCountry(ip);
+    const from = locate(code, ip);
+    if (!from) continue;
+    const attacks = Number(r.attacks || r.count || 0);
+    const targets = Number(r.count || 0);
+    const details = {
+      'Attack type': 'Scanning / attacking honeypot sensors',
+      'IP address': ip,
+      Country: from.name,
+    };
+    if (attacks) details['Attacks recorded'] = attacks.toLocaleString('en-US');
+    if (targets && targets !== attacks) details['Targets hit'] = targets.toLocaleString('en-US');
+    if (r.firstseen) details['First seen'] = r.firstseen;
+    if (r.lastseen) details['Last seen'] = r.lastseen;
+    details.Source = 'SANS Internet Storm Center (DShield)';
+    out.push({
+      id: `dshield-${ip}`,
+      source: 'dshield',
+      type: 'Scanner / attacker',
+      weight: 1,
+      from,
+      to: null,
+      time: r.lastseen || new Date().toISOString(),
+      details,
+      link: `https://isc.sans.edu/ipinfo/${encodeURIComponent(ip)}`,
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------- blocklist.de
+
+const BLOCKLISTS = {
+  ssh: 'SSH brute-force',
+  apache: 'Web server attack',
+  bruteforcelogin: 'Login brute-force',
+  mail: 'Email server attack / spam',
+  ftp: 'FTP brute-force',
+  imap: 'IMAP/POP3 brute-force',
+  sip: 'VoIP (SIP) attack',
+  bots: 'Bad bot / web spam',
+};
+const BLOCKLIST_PER_TYPE = 50;
+
+async function fetchBlocklist() {
+  const out = [];
+  const seen = new Set();
+  for (const [list, type] of Object.entries(BLOCKLISTS)) {
+    let text;
+    try {
+      const res = await fetch(`https://lists.blocklist.de/lists/${list}.txt`, {
+        headers: { 'User-Agent': 'cyber-global-threat/1.0' },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      text = await res.text();
+    } catch (err) {
+      console.error(`[blocklist] ${list}: ${err.message}`);
+      continue;
+    }
+    const ips = text.split(/\s+/).map(cleanIPv4).filter(Boolean);
+    // Spread the sample across the whole list.
+    const step = Math.max(1, Math.floor(ips.length / BLOCKLIST_PER_TYPE));
+    for (let i = 0; i < ips.length && out.length < 10000; i += step) {
+      const ip = ips[i];
+      if (seen.has(ip)) continue;
+      seen.add(ip);
+      const code = await ipCountry(ip);
+      const from = locate(code, ip);
+      if (!from) continue;
+      out.push({
+        id: `blocklist-${ip}`,
+        source: 'blocklist',
+        type,
+        weight: 1,
+        from,
+        to: null,
+        time: new Date().toISOString(),
+        details: {
+          'Attack type': type,
+          'IP address': ip,
+          Country: from.name,
+          'Time window': 'Caught attacking within the last 48 hours',
+          Source: 'blocklist.de',
+        },
+        link: `https://www.blocklist.de/en/view.html?ip=${encodeURIComponent(ip)}`,
+      });
+    }
+  }
+  if (!out.length) throw new Error('no blocklist.de lists could be read');
+  return out;
+}
+
 // ------------------------------------------------------------ demo data
 // Only used when DEMO=1 (for local testing). Clearly flagged in the page.
 
@@ -327,7 +464,7 @@ function demoEvents() {
     const to = i % 3 === 0 ? locate(b, `demo-to-${b}`) : null;
     out.push({
       id: `demo-${i}`,
-      source: ['radar', 'abuseipdb', 'feodo'][i % 3],
+      source: ['radar', 'abuseipdb', 'feodo', 'dshield', 'blocklist'][i % 5],
       type: ['DDoS Attack', 'Brute-Force', 'Port Scan', 'Botnet C2', 'Web App Attack'][i % 5],
       weight: 1 + (i % 4),
       from,
@@ -349,6 +486,8 @@ function every(ms, fn) {
 if (!DEMO) {
   every(10 * MIN, () => refresh('radar', fetchRadar));
   every(30 * MIN, () => refresh('feodo', fetchFeodo));
+  every(30 * MIN, () => refresh('dshield', fetchDShield));
+  every(30 * MIN, () => refresh('blocklist', fetchBlocklist));
   // Every 6 hours keeps us within AbuseIPDB's free daily limits. If a
   // download fails (for example the daily limit after several restarts),
   // try again in an hour.
@@ -376,7 +515,7 @@ app.use((req, res, next) => {
 app.get('/api/events', (req, res) => {
   const events = DEMO
     ? demoEvents()
-    : [...store.radar.events, ...store.abuseipdb.events, ...store.feodo.events];
+    : Object.values(store).flatMap((v) => v.events);
   const sources = {};
   for (const [k, v] of Object.entries(store)) {
     sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error, error: v.error ? v.error.slice(0, 300) : undefined };
