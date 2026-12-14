@@ -592,6 +592,10 @@ const nm = path.join(__dirname, 'node_modules');
 app.use('/vendor/globe.gl.min.js', express.static(path.join(nm, 'globe.gl/dist/globe.gl.min.js'), { maxAge: '7d' }));
 app.use('/vendor/three', express.static(path.join(nm, 'three/build'), { maxAge: '7d' }));
 app.use('/img', express.static(path.join(nm, 'three-globe/example/img'), { maxAge: '7d' }));
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '5m' }));
+// Always check for the newest page and code (a quick check when unchanged),
+// so visitors never mix an old script with a new page after an update.
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res) => res.set('Cache-Control', 'no-cache'),
+}));
 
 app.listen(PORT, () => console.log(`Listening on port ${PORT}${DEMO ? ' (demo data)' : ''}`));
