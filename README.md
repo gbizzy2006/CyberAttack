@@ -1,6 +1,6 @@
 # Cyber Global Threat
 
-A live 3D globe of cyber attack activity around the world, at **cyberglobalthreat.com**.
+A live 3D globe of cyber attack activity around the world, at **globalcyberthreat.com**.
 
 ## Where the data comes from
 
