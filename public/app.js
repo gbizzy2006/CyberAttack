@@ -65,6 +65,7 @@ const globe = new Globe(el)
   .ringLng((d) => d.lng)
   .ringColor((d) => (t) => hexA(d.color, 1 - t))
   .ringMaxRadius(4)
+  .ringAltitude(0.006)
   .ringPropagationSpeed(3)
   .ringRepeatPeriod(700);
 
@@ -126,11 +127,43 @@ const nightMaterial = new THREE.ShaderMaterial({
   `,
 });
 
+// Kept a little above the map so the two never flicker against each other.
 const nightLayer = new THREE.Mesh(
-  new THREE.SphereGeometry(globe.getGlobeRadius() * 1.0008, 160, 80),
+  new THREE.SphereGeometry(globe.getGlobeRadius() * 1.004, 160, 80),
   nightMaterial,
 );
 globe.scene().add(nightLayer);
+
+// A complete Earth image just under the NASA map squares, so while sharper
+// squares load you see the Earth rather than gaps into space.
+const dayTexture = new THREE.TextureLoader().load('/img/earth-blue-marble.jpg');
+dayTexture.generateMipmaps = false;
+dayTexture.minFilter = THREE.LinearFilter;
+const baseLayer = new THREE.Mesh(
+  new THREE.SphereGeometry(globe.getGlobeRadius() * 0.997, 160, 80),
+  new THREE.ShaderMaterial({
+    uniforms: { dayTexture: { value: dayTexture } },
+    vertexShader: `
+      varying vec3 vPos;
+      void main() {
+        vPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D dayTexture;
+      varying vec3 vPos;
+      void main() {
+        vec3 n = normalize(vPos);
+        float lat = degrees(asin(clamp(n.y, -1.0, 1.0)));
+        float lng = 90.0 - degrees(atan(n.z, n.x));
+        vec2 uv = vec2(fract((lng + 180.0) / 360.0), (lat + 90.0) / 180.0);
+        gl_FragColor = vec4(texture2D(dayTexture, uv).rgb * 0.9, 1.0);
+      }
+    `,
+  }),
+);
+globe.scene().add(baseLayer);
 
 const clock = document.getElementById('clock');
 function updateSun() {
