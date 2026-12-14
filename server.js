@@ -61,6 +61,64 @@ function locate(code, seed) {
   };
 }
 
+// ------------------------------------------------------ IP -> location
+// City-level: DB-IP "IP to City Lite" (CC BY 4.0), bundled with the app.
+// Fallback for addresses it doesn't know: ip-location-db's public-domain
+// country database. No limits, nothing sent to outside services.
+
+const dbDir = (pkg) => path.dirname(require.resolve(`${pkg}/package.json`));
+let cityDb = null;
+let countryDb = null;
+
+async function loadIpDatabases() {
+  [cityDb, countryDb] = await Promise.all([
+    maxmind.open(path.join(dbDir('@ip-location-db/dbip-city-mmdb'), 'dbip-city-ipv4.mmdb')),
+    maxmind.open(path.join(dbDir('@ip-location-db/geo-whois-asn-country-mmdb'), 'geo-whois-asn-country.mmdb')),
+  ]);
+}
+
+function dbGet(db, ip) {
+  try {
+    return db && ip ? db.get(ip) : null;
+  } catch {
+    return null; // not a valid address for this database
+  }
+}
+
+// "San Jose (North San Jose)" -> "San Jose"
+const tidyCity = (c) => String(c || '').replace(/\s*\(.*\)\s*$/, '').trim();
+
+// Where an attacking IP address is. Falls back to the feed's own country,
+// then to the middle of the country, if the city isn't known.
+function placeIP(ip, hintCode) {
+  const r = dbGet(cityDb, ip);
+  const code = String((r && r.country_code) || hintCode || (dbGet(countryDb, ip) || {}).country_code || '').toUpperCase();
+  const country = COUNTRY[code];
+  if (r && country && Number.isFinite(r.latitude) && Number.isFinite(r.longitude)) {
+    // Tiny offset so many attackers in one city don't hide each other.
+    const h = hash(ip);
+    return {
+      code,
+      name: country.name,
+      city: tidyCity(r.city) || null,
+      region: r.state1 || null,
+      lat: r.latitude + (((h & 0xffff) / 0xffff) - 0.5) * 0.25,
+      lng: r.longitude + ((((h >>> 16) & 0xffff) / 0xffff) - 0.5) * 0.25,
+    };
+  }
+  return locate(code, ip);
+}
+
+// Location rows for the pin's details panel.
+function placeDetails(from) {
+  const d = {};
+  if (from.city) d.City = from.city;
+  if (from.region && from.region !== from.city) d.Region = from.region;
+  d.Country = from.name;
+  if (!from.city) d.Location = 'Approximate (country only)';
+  return d;
+}
+
 // --------------------------------------------------------------- data store
 
 const store = {
@@ -244,7 +302,7 @@ async function fetchAbuse() {
   }
 
   return rows.map((r) => {
-    const from = locate(r.countryCode, r.ipAddress);
+    const from = placeIP(r.ipAddress, r.countryCode);
     if (!from) return null;
     const d = abuseDetails.get(r.ipAddress) || {};
     const counts = {};
@@ -260,7 +318,7 @@ async function fetchAbuse() {
     const details = {
       'Attack type': cats.length ? cats.join(', ') : 'Reported malicious activity',
       'IP address': r.ipAddress,
-      Country: from.name,
+      ...placeDetails(from),
       'Abuse confidence': `${r.abuseConfidenceScore}%`,
       'Last reported': r.lastReportedAt,
     };
@@ -289,12 +347,12 @@ async function fetchAbuse() {
 async function fetchFeodo() {
   const rows = await getJSON('https://feodotracker.abuse.ch/downloads/ipblocklist.json');
   return (Array.isArray(rows) ? rows : []).map((r) => {
-    const from = locate(r.country, r.ip_address);
+    const from = placeIP(r.ip_address, r.country);
     if (!from) return null;
     const details = {
       'Attack type': `Botnet command server (${r.malware || 'unknown malware'})`,
       'IP address': `${r.ip_address}${r.port ? ':' + r.port : ''}`,
-      Country: from.name,
+      ...placeDetails(from),
       Malware: r.malware || 'Unknown',
       Status: r.status || 'unknown',
       'First seen': r.first_seen,
@@ -315,24 +373,6 @@ async function fetchFeodo() {
       link: `https://feodotracker.abuse.ch/browse/host/${encodeURIComponent(r.ip_address)}/`,
     };
   }).filter(Boolean);
-}
-
-// --------------------------------------------------- IP -> country lookup
-// Free public-domain (CC0) database, bundled with the app, no limits.
-
-let ipdb = null;
-async function ipCountry(ip) {
-  if (!ipdb) {
-    ipdb = await maxmind.open(
-      require.resolve('@ip-location-db/geo-whois-asn-country-mmdb/geo-whois-asn-country.mmdb'),
-    );
-  }
-  try {
-    const r = ipdb.get(ip);
-    return r && r.country_code;
-  } catch {
-    return null;
-  }
 }
 
 // DShield pads addresses ("045.148.010.062"); turn them back into normal ones.
@@ -371,8 +411,7 @@ async function fetchDShield() {
     if (out.length >= DSHIELD_MAX) break;
     const ip = cleanIPv4(r.ip || r.source);
     if (!ip) continue;
-    const code = await ipCountry(ip);
-    const from = locate(code, ip);
+    const from = placeIP(ip);
     if (!from) continue;
     // Keep a few countries from filling the globe on their own.
     perCountry[from.code] = (perCountry[from.code] || 0) + 1;
@@ -383,7 +422,7 @@ async function fetchDShield() {
     const details = {
       'Attack type': 'Scanning / attacking honeypot sensors',
       'IP address': ip,
-      Country: from.name,
+      ...placeDetails(from),
     };
     if (reports) details['Reports'] = reports.toLocaleString('en-US');
     if (targets) details['Targets hit'] = targets.toLocaleString('en-US');
@@ -443,8 +482,7 @@ async function fetchBlocklist() {
       const ip = ips[i];
       if (seen.has(ip)) continue;
       seen.add(ip);
-      const code = await ipCountry(ip);
-      const from = locate(code, ip);
+      const from = placeIP(ip);
       if (!from) continue;
       out.push({
         id: `blocklist-${ip}`,
@@ -457,7 +495,7 @@ async function fetchBlocklist() {
         details: {
           'Attack type': type,
           'IP address': ip,
-          Country: from.name,
+          ...placeDetails(from),
           'Time window': 'Caught attacking within the last 48 hours',
           Source: 'blocklist.de',
         },
@@ -501,7 +539,8 @@ function every(ms, fn) {
   setInterval(fn, ms).unref();
 }
 
-if (!DEMO) {
+loadIpDatabases().then(() => {
+  if (DEMO) return;
   every(10 * MIN, () => refresh('radar', fetchRadar));
   every(30 * MIN, () => refresh('feodo', fetchFeodo));
   every(30 * MIN, () => refresh('dshield', fetchDShield));
@@ -516,7 +555,7 @@ if (!DEMO) {
     if (store.abuseipdb.error) abuseRetry = setTimeout(abuse, HOUR).unref();
   };
   every(6 * HOUR, abuse);
-}
+}).catch((err) => console.error(`[ip-location] ${err.message}`));
 
 // ------------------------------------------------------------------- web
 

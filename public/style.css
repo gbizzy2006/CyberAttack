@@ -63,6 +63,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .note { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 1; color: var(--muted);
   font-size: 12px; text-align: center; width: max-content; max-width: calc(100vw - 32px); }
 
+.note a { color: inherit; }
 .globe-tip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 
 @media (max-width: 760px) {

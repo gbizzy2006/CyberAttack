@@ -12,10 +12,12 @@ A live 3D globe of cyber attack activity around the world, at **cyberglobalthrea
 | SANS Internet Storm Center (DShield) | IPs attacking honeypot sensors worldwide, with attack counts | every 30 min |
 | blocklist.de | IPs caught brute-forcing SSH, logins, mail, FTP and web servers (last 48 hours) | every 30 min |
 
-Countries for DShield and blocklist.de IPs come from the free, public-domain
-[ip-location-db](https://github.com/sapics/ip-location-db) database bundled with the app.
+Attacker locations (city, region, country) come from
+[IP Geolocation by DB-IP](https://db-ip.com) (IP to City Lite, CC BY 4.0), with the
+public-domain [ip-location-db](https://github.com/sapics/ip-location-db) country
+database as a fallback. Both are bundled with the app.
 
-The pins are placed by country, because the feeds do not give exact locations.
+Pins for attacking IP addresses are placed at the attacker's city; Cloudflare's routes are by country.
 The animation replays this recent activity; it is not a packet-by-packet stream.
 
 ## Settings (on Render, under Environment)

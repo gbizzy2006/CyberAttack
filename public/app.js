@@ -191,8 +191,13 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// "Santa Clara, United States", or just the country if the city isn't known.
+function place(p) {
+  return p.city ? `${p.city}, ${p.name}` : p.name;
+}
+
 function tip(d) {
-  const where = d.to ? `${d.from.name} → ${d.to.name}` : d.from.name;
+  const where = d.to ? `${d.from.name} → ${d.to.name}` : place(d.from);
   return `<div class="globe-tip"><b>${esc(d.type)}</b><br>${esc(where)}</div>`;
 }
 
@@ -252,7 +257,7 @@ function addToFeed(d) {
   const title = document.createElement('b');
   title.textContent = d.type;
   const sub = document.createElement('span');
-  const where = d.to ? `${d.from.name} → ${d.to.name}` : d.from.name;
+  const where = d.to ? `${d.from.name} → ${d.to.name}` : place(d.from);
   const ip = d.details && d.details['IP address'] ? ` · ${d.details['IP address']}` : '';
   sub.textContent = where + ip;
   li.append(dot, title, sub);
