@@ -8,8 +8,8 @@ const express = require('express');
 const countries = require('world-countries');
 
 const PORT = process.env.PORT || 3000;
-const CF_RADAR_TOKEN = process.env.CF_RADAR_TOKEN || '';
-const ABUSEIPDB_KEY = process.env.ABUSEIPDB_KEY || '';
+const CF_RADAR_TOKEN = (process.env.CF_RADAR_TOKEN || '').trim();
+const ABUSEIPDB_KEY = (process.env.ABUSEIPDB_KEY || '').trim();
 const DEMO = process.env.DEMO === '1';
 
 const MIN = 60 * 1000;
