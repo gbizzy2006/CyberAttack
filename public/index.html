@@ -26,6 +26,23 @@
       <li><i style="--c:var(--blocklist)"></i>Brute-force &amp; spam (blocklist.de) <em id="src-blocklist"></em></li>
     </ul>
     <p id="demo-banner" hidden>DEMO DATA: sample events for testing, not real attacks.</p>
+
+    <details class="section" open>
+      <summary>Top attacking countries <small>attacking IPs</small></summary>
+      <ol class="ranks" id="top-attackers"></ol>
+      <button class="more" data-list="top-attackers" hidden>Show more</button>
+    </details>
+
+    <details class="section" open>
+      <summary>Most attacked countries <small>DDoS traffic, last hour</small></summary>
+      <ol class="ranks" id="top-targets"></ol>
+      <button class="more" data-list="top-targets" hidden>Show more</button>
+    </details>
+
+    <details class="section" open>
+      <summary>Attack types <small>tap ⓘ to learn more</small></summary>
+      <ul class="types" id="attack-types"></ul>
+    </details>
   </header>
 
   <aside class="panel feed">

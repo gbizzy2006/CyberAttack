@@ -244,6 +244,7 @@ async function fetchRadarLayers(hourly) {
         source: 'radar',
         type,
         weight: Math.max(0.5, p.share),
+        share: p.share,
         from,
         to,
         time: new Date().toISOString(),

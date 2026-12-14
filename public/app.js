@@ -309,6 +309,178 @@ function prune() {
 setInterval(tick, TICK_MS);
 setInterval(prune, 500);
 
+// --------------------------------------------------------------- insights
+
+// Attack categories, with a plain-English explanation shown on request.
+const CATEGORIES = [
+  { id: 'ddos', name: 'DDoS attacks', color: '#ff8a3d',
+    test: /ddos|layer 7|layer 3|ping of death/i,
+    info: 'Floods a website or network with junk traffic from many machines at once, to slow it down or knock it offline.' },
+  { id: 'ssh', name: 'SSH brute-force', color: '#ff3b6b',
+    test: /ssh/i,
+    info: 'Bots guessing usernames and passwords, thousands of times a minute, to break into servers through SSH, the remote-login tool that administrators use.' },
+  { id: 'login', name: 'Password guessing', color: '#ff5f8f',
+    test: /brute|login|ftp|imap/i,
+    info: 'Automated password guessing against login pages, email accounts (IMAP/POP3) and file-transfer (FTP) accounts.' },
+  { id: 'scan', name: 'Port scanning', color: '#2ee6a6',
+    test: /scan/i,
+    info: 'Probing internet-connected machines for open "doors" (running services) to attack later. Usually the first step of a break-in.' },
+  { id: 'web', name: 'Website attacks', color: '#ffd23d',
+    test: /web server|web app|sql/i,
+    info: 'Attempts to exploit weaknesses in websites, such as SQL injection (tricking a site\'s database) or attacking outdated website software.' },
+  { id: 'botnet', name: 'Botnet command servers', color: '#b46bff',
+    test: /botnet|c2/i,
+    info: 'Computers that control networks of infected machines (botnets), sending them orders to steal data, send spam or spread malware.' },
+  { id: 'mail', name: 'Email attacks & spam', color: '#ffb03d',
+    test: /mail|spam/i,
+    info: 'Servers sending spam or attacking mail servers, often to spread phishing emails or malware.' },
+  { id: 'voip', name: 'Phone system (VoIP) attacks', color: '#3ee0ff',
+    test: /voip|sip/i,
+    info: 'Attacks on internet phone systems, usually to make fraudulent calls at the victim\'s expense.' },
+  { id: 'bot', name: 'Bad bots', color: '#c9a7ff',
+    test: /bot/i,
+    info: 'Automated programs that scrape websites, post spam comments or search for vulnerable pages to attack.' },
+  { id: 'hack', name: 'Hacking & hijacked devices', color: '#ff7a7a',
+    test: /hack|exploit|iot|malicious/i,
+    info: 'Addresses reported for break-in attempts, or devices (including smart home gadgets) that were hacked themselves and now attack others.' },
+  { id: 'fraud', name: 'Phishing & fraud', color: '#ffe08a',
+    test: /phish|fraud|spoof|dns/i,
+    info: 'Fake sites, messages or tricks designed to steal passwords, money or personal details.' },
+  { id: 'other', name: 'Other malicious activity', color: '#8193b8',
+    test: /./,
+    info: 'Other harmful activity reported by security researchers that doesn\'t fit the groups above.' },
+];
+
+function categoryOf(e) {
+  return CATEGORIES.find((c) => c.test.test(e.type)) || CATEGORIES[CATEGORIES.length - 1];
+}
+
+function flyTo(lat, lng) {
+  globe.controls().autoRotate = false;
+  globe.pointOfView({ lat, lng, altitude: 1.4 }, 1200);
+}
+
+// Ranked list with bars. Shows 5, with "Show more" for the next 5.
+function renderRanks(id, rows, format, color) {
+  const list = document.getElementById(id);
+  const more = document.querySelector(`.more[data-list="${id}"]`);
+  list.replaceChildren();
+  if (!rows.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Waiting for data…';
+    list.append(li);
+    more.hidden = true;
+    return;
+  }
+  const max = rows[0].value || 1;
+  rows.slice(0, 10).forEach((r, i) => {
+    const li = document.createElement('li');
+    if (i >= 5) li.className = 'extra';
+    const name = document.createElement('span');
+    name.textContent = r.name;
+    const val = document.createElement('b');
+    val.textContent = format(r.value);
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    fill.style.setProperty('--w', `${Math.max(3, (r.value / max) * 100)}%`);
+    fill.style.setProperty('--c', color);
+    bar.append(fill);
+    li.append(name, val, bar);
+    li.title = `Show ${r.name} on the globe`;
+    li.onclick = () => flyTo(r.lat, r.lng);
+    list.append(li);
+  });
+  more.hidden = rows.length <= 5;
+}
+
+document.querySelectorAll('.more').forEach((btn) => {
+  btn.onclick = () => {
+    const list = document.getElementById(btn.dataset.list);
+    const open = list.classList.toggle('expanded');
+    btn.textContent = open ? 'Show less' : 'Show more';
+  };
+});
+
+function groupBy(items, key) {
+  const m = new Map();
+  for (const it of items) {
+    const k = key(it);
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(it);
+  }
+  return m;
+}
+
+function renderInsights() {
+  // Top attacking countries: attacking IP addresses on the map, per country.
+  const ipEvents = events.filter((e) => e.source !== 'radar');
+  const attackers = [...groupBy(ipEvents, (e) => e.from.code)].map(([, list]) => ({
+    name: list[0].from.name,
+    value: list.length,
+    lat: list[0].from.lat,
+    lng: list[0].from.lng,
+  })).sort((a, b) => b.value - a.value);
+  renderRanks('top-attackers', attackers, (v) => v.toLocaleString(), COLORS.abuseipdb);
+
+  // Most attacked countries: share of DDoS attack traffic aimed at them
+  // (Cloudflare's application and network layers averaged).
+  const radar = events.filter((e) => e.source === 'radar' && e.to);
+  const layers = new Set(radar.map((e) => e.type)).size || 1;
+  const targets = [...groupBy(radar, (e) => e.to.code)].map(([, list]) => ({
+    name: list[0].to.name,
+    value: list.reduce((sum, e) => sum + (e.share ?? e.weight), 0) / layers,
+    lat: list[0].to.lat,
+    lng: list[0].to.lng,
+  })).sort((a, b) => b.value - a.value);
+  renderRanks('top-targets', targets, (v) => `${v.toFixed(1)}%`, COLORS.radar);
+
+  // Attack types, with an optional explanation for each.
+  const counts = new Map();
+  for (const e of events) {
+    const c = categoryOf(e);
+    counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  const list = document.getElementById('attack-types');
+  const openIds = new Set([...list.querySelectorAll('[aria-expanded="true"]')].map((b) => b.dataset.id));
+  list.replaceChildren();
+  [...counts].sort((a, b) => b[1] - a[1]).forEach(([c, n]) => {
+    const li = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.style.setProperty('--c', c.color);
+    const dot = document.createElement('i');
+    const name = document.createElement('span');
+    name.textContent = c.name;
+    const count = document.createElement('b');
+    count.textContent = n.toLocaleString();
+    const btn = document.createElement('button');
+    btn.className = 'info';
+    btn.textContent = 'i';
+    btn.dataset.id = c.id;
+    btn.setAttribute('aria-label', `What is ${c.name}?`);
+    const text = document.createElement('p');
+    text.textContent = c.info;
+    const open = openIds.has(c.id);
+    text.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    btn.onclick = () => {
+      const show = text.hidden;
+      text.hidden = !show;
+      btn.setAttribute('aria-expanded', String(show));
+    };
+    row.append(dot, name, count, btn);
+    li.append(row, text);
+    list.append(li);
+  });
+}
+
+// On phones, start with the sections folded to keep the screen clear.
+if (window.matchMedia('(max-width: 760px)').matches) {
+  document.querySelectorAll('.section').forEach((d) => { d.open = false; });
+}
+
 // ------------------------------------------------------------------ data
 
 async function load() {
@@ -319,6 +491,7 @@ async function load() {
     events = data.events || [];
     queue = [];
     globe.pointsData(events);
+    renderInsights();
 
     document.getElementById('demo-banner').hidden = !data.demo;
     document.getElementById('stat-total').textContent = events.length.toLocaleString();
