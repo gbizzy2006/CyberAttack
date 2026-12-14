@@ -201,15 +201,7 @@ let radarDiagnosed = false;
 async function fetchRadar() {
   if (!CF_RADAR_TOKEN) throw new Error('CF_RADAR_TOKEN is not set');
   try {
-    try {
-      const hourly = await fetchRadarLayers(true);
-      if (hourly.length) return hourly;
-      console.error('[radar] last hour returned no data, using last 24 hours');
-    } catch (err) {
-      if (/HTTP 40[13]/.test(err.message)) throw err;
-      console.error(`[radar] last hour failed (${err.message}), using last 24 hours`);
-    }
-    return await fetchRadarLayers(false);
+    return await fetchRadarLayers();
   } catch (err) {
     if (/HTTP 40[13]/.test(err.message) && !radarDiagnosed) {
       radarDiagnosed = true;
@@ -219,21 +211,33 @@ async function fetchRadar() {
   }
 }
 
-async function fetchRadarLayers(hourly) {
+async function fetchRadarLayers() {
   const events = [];
   const layers = [
     ['layer7', 'DDoS / web attack (Layer 7)', 'HTTP requests mitigated by Cloudflare as attacks'],
     ['layer3', 'Network DDoS (Layer 3/4)', 'Network-layer DDoS traffic seen by Cloudflare'],
   ];
   for (const [layer, type, desc] of layers) {
-    let pairs;
+    // Last hour if Cloudflare has it; network-layer data can lag, so fall
+    // back to the last 24 hours for that layer alone.
+    let pairs = [];
+    let hourly = true;
     try {
-      pairs = await radarPairs(layer, hourly);
+      pairs = await radarPairs(layer, true);
     } catch (err) {
-      // Keep the other layer if one of them fails.
-      console.error(`[radar] ${layer}: ${err.message}`);
-      if (layer === 'layer7') throw err;
-      continue;
+      if (/HTTP 40[13]/.test(err.message)) throw err;
+      console.error(`[radar] ${layer} last hour: ${err.message}`);
+    }
+    if (!pairs.length) {
+      hourly = false;
+      try {
+        pairs = await radarPairs(layer, false);
+      } catch (err) {
+        // Keep the other layer if one of them fails.
+        console.error(`[radar] ${layer}: ${err.message}`);
+        if (layer === 'layer7') throw err;
+        continue;
+      }
     }
     for (const p of pairs) {
       const from = locate(p.from, `radar-${layer}-${p.from}-${p.to}`);
