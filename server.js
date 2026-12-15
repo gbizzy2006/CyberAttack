@@ -7,6 +7,7 @@ const path = require('path');
 const express = require('express');
 const countries = require('world-countries');
 const maxmind = require('maxmind');
+const cache = require('./lib/cache');
 
 const PORT = process.env.PORT || 3000;
 // Tolerate common paste mistakes: spaces, quotes, or a leading "Bearer ".
@@ -557,10 +558,42 @@ loadIpDatabases().then(() => {
   const abuse = async () => {
     clearTimeout(abuseRetry);
     await refresh('abuseipdb', fetchAbuse);
-    if (store.abuseipdb.error) abuseRetry = setTimeout(abuse, HOUR).unref();
+    if (store.abuseipdb.error) {
+      abuseRetry = setTimeout(abuse, HOUR).unref();
+      return;
+    }
+    // Save the new list so a restart doesn't have to download it again.
+    try {
+      if (await cache.save('abuseipdb', store.abuseipdb.events)) console.log('[abuseipdb] saved to KV');
+    } catch (err) {
+      console.error(`[abuseipdb] ${err.message}`);
+    }
   };
-  every(6 * HOUR, abuse);
+  startAbuse(abuse);
 }).catch((err) => console.error(`[ip-location] ${err.message}`));
+
+// After a restart, reuse the saved AbuseIPDB list if there is one. Only
+// download a new list once the saved one is 6 hours old.
+async function startAbuse(abuse) {
+  let saved = null;
+  try {
+    saved = await cache.load('abuseipdb');
+  } catch (err) {
+    console.error(`[abuseipdb] ${err.message}`);
+  }
+  if (saved && Array.isArray(saved.data)) {
+    store.abuseipdb.events = saved.data;
+    store.abuseipdb.updated = saved.savedAt;
+    console.log(`[abuseipdb] loaded ${saved.data.length} events saved at ${saved.savedAt}`);
+    const savedAt = new Date(saved.savedAt);
+    if (cache.isFresh(savedAt, new Date(), 6)) {
+      const wait = Math.max(0, savedAt.getTime() + 6 * HOUR - Date.now());
+      setTimeout(() => every(6 * HOUR, abuse), wait).unref();
+      return;
+    }
+  }
+  every(6 * HOUR, abuse);
+}
 
 // ------------------------------------------------------------------- web
 
