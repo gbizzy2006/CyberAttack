@@ -1,6 +1,6 @@
 'use strict';
 
-// Cyber Global Threat: collects recent attack activity from public threat
+// Global Cyber Threat: collects recent attack activity from public threat
 // feeds and serves it, together with the 3D globe page, from one place.
 
 const path = require('path');

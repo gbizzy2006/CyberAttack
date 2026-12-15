@@ -1,4 +1,4 @@
-# Cyber Global Threat
+# Global Cyber Threat
 
 A live 3D globe of cyber attack activity around the world, at **globalcyberthreat.com**.
 
