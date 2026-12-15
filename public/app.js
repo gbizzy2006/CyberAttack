@@ -18,7 +18,9 @@ const SOURCE_NAMES = {
 };
 const REFRESH_MS = 2 * 60 * 1000;
 const TICK_MS = 900;
-const FEED_MAX = 25;
+// Most events shown in the live feed at once: 6 on desktop, 3 on phones.
+const isPhone = window.matchMedia('(max-width: 760px)');
+const feedMax = () => (isPhone.matches ? 3 : 6);
 
 let events = [];
 let queue = [];
@@ -247,7 +249,7 @@ function setFeedOpen(open) {
   feedToggle.setAttribute('aria-expanded', String(open));
 }
 feedToggle.onclick = () => setFeedOpen(feedPanel.classList.contains('collapsed'));
-setFeedOpen(!window.matchMedia('(max-width: 760px)').matches);
+setFeedOpen(!isPhone.matches);
 
 function addToFeed(d) {
   const li = document.createElement('li');
@@ -262,7 +264,7 @@ function addToFeed(d) {
   li.append(dot, title, sub);
   li.onclick = () => showDetails(d);
   feed.prepend(li);
-  while (feed.children.length > FEED_MAX) feed.lastChild.remove();
+  while (feed.children.length > feedMax()) feed.lastChild.remove();
 }
 
 // -------------------------------------------------------------- animation
