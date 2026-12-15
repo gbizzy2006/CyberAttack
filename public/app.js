@@ -44,7 +44,7 @@ const globe = new Globe(el)
   .pointLng((d) => d.from.lng)
   .pointColor((d) => COLORS[d.source])
   .pointAltitude((d) => (d.source === 'radar' ? 0.02 + Math.min(0.12, d.weight / 100) : 0.012))
-  .pointRadius((d) => (d.source === 'radar' ? 0.35 : 0.22))
+  .pointRadius((d) => (d.source === 'radar' ? 0.18 : 0.11)) // pin width
   .pointLabel((d) => tip(d))
   .onPointClick((d) => showDetails(d))
   .pointsTransitionDuration(0)
