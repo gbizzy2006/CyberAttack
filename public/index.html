@@ -10,6 +10,27 @@
 <body>
   <div id="globe"></div>
 
+  <nav class="rail" aria-label="Main">
+    <div class="rail-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10v-6l-8-3z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+    </div>
+    <button class="rail-btn active" title="Live map" aria-label="Live map">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg>
+    </button>
+    <button class="rail-btn" title="Alerts (coming soon)" aria-label="Alerts (coming soon)">
+      <svg viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17v.5"/></svg>
+    </button>
+    <button class="rail-btn" title="Statistics (coming soon)" aria-label="Statistics (coming soon)">
+      <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    </button>
+    <button class="rail-btn" title="Search an IP (coming soon)" aria-label="Search an IP (coming soon)">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    </button>
+    <button class="rail-btn rail-bottom" title="About (coming soon)" aria-label="About (coming soon)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+    </button>
+  </nav>
+
   <header class="panel brand">
     <h1>CYBER<span>GLOBAL</span>THREAT</h1>
     <p class="sub"><span class="dot"></span> Live attack activity map</p>
@@ -18,13 +39,6 @@
       <div><b id="stat-countries">0</b><small>countries</small></div>
       <div><b id="stat-shown">0</b><small>shown this visit</small></div>
     </div>
-    <ul class="legend">
-      <li><i style="--c:var(--radar)"></i>DDoS traffic (Cloudflare Radar) <em id="src-radar"></em></li>
-      <li><i style="--c:var(--abuse)"></i>Attacking IPs (AbuseIPDB) <em id="src-abuseipdb"></em></li>
-      <li><i style="--c:var(--feodo)"></i>Botnet servers (abuse.ch) <em id="src-feodo"></em></li>
-      <li><i style="--c:var(--dshield)"></i>Scanners (SANS DShield) <em id="src-dshield"></em></li>
-      <li><i style="--c:var(--blocklist)"></i>Brute-force &amp; spam (blocklist.de) <em id="src-blocklist"></em></li>
-    </ul>
     <p id="demo-banner" hidden>DEMO DATA: sample events for testing, not real attacks.</p>
 
     <details class="section" open>
@@ -45,9 +59,21 @@
     </details>
   </header>
 
-  <aside class="panel feed">
-    <h2>Live feed</h2>
+  <aside class="panel feed" id="feed-panel">
+    <button class="feed-head" id="feed-toggle" aria-expanded="true">
+      <span class="dot"></span> Live feed <span class="chev" aria-hidden="true">▾</span>
+    </button>
     <ol id="feed"></ol>
+  </aside>
+
+  <aside class="panel sources">
+    <ul class="legend">
+      <li><i style="--c:var(--radar)"></i>DDoS traffic (Cloudflare Radar) <em id="src-radar"></em></li>
+      <li><i style="--c:var(--abuse)"></i>Attacking IPs (AbuseIPDB) <em id="src-abuseipdb"></em></li>
+      <li><i style="--c:var(--feodo)"></i>Botnet servers (abuse.ch) <em id="src-feodo"></em></li>
+      <li><i style="--c:var(--dshield)"></i>Scanners (SANS DShield) <em id="src-dshield"></em></li>
+      <li><i style="--c:var(--blocklist)"></i>Brute-force &amp; spam (blocklist.de) <em id="src-blocklist"></em></li>
+    </ul>
   </aside>
 
   <aside class="panel details" id="details" hidden>

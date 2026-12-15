@@ -18,7 +18,7 @@ const SOURCE_NAMES = {
 };
 const REFRESH_MS = 2 * 60 * 1000;
 const TICK_MS = 900;
-const FEED_MAX = 40;
+const FEED_MAX = 25;
 
 let events = [];
 let queue = [];
@@ -237,6 +237,17 @@ function showDetails(d) {
 // ------------------------------------------------------------------- feed
 
 const feed = document.getElementById('feed');
+const feedPanel = document.getElementById('feed-panel');
+const feedToggle = document.getElementById('feed-toggle');
+
+// The live feed can be folded down to just the latest attack. On phones it
+// starts folded, to keep the globe clear.
+function setFeedOpen(open) {
+  feedPanel.classList.toggle('collapsed', !open);
+  feedToggle.setAttribute('aria-expanded', String(open));
+}
+feedToggle.onclick = () => setFeedOpen(feedPanel.classList.contains('collapsed'));
+setFeedOpen(!window.matchMedia('(max-width: 760px)').matches);
 
 function addToFeed(d) {
   const li = document.createElement('li');
