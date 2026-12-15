@@ -1,6 +1,7 @@
 // three.js is used only for our own day/night layer; the globe library
 // keeps its own built-in copy.
 import * as THREE from '/vendor/three/three.module.js';
+import { sunPosition } from '/sun.mjs';
 
 await new Promise((resolve, reject) => {
   const tag = document.createElement('script');
@@ -78,19 +79,6 @@ el.addEventListener('pointerdown', () => { globe.controls().autoRotate = false; 
 // Works out where the sun is overhead right now, then darkens the other
 // half of the Earth and shows its city lights.
 
-function sunPosition(date) {
-  const rad = Math.PI / 180;
-  const d = date / 864e5 - 10957.5; // days since 1 Jan 2000, 12:00 UTC
-  const g = (357.529 + 0.98560028 * d) * rad;
-  const q = 280.459 + 0.98564736 * d;
-  const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
-  const e = (23.439 - 0.00000036 * d) * rad;
-  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / rad;
-  const lat = Math.asin(Math.sin(e) * Math.sin(L)) / rad;
-  const gmst = (((18.697374558 + 24.06570982441908 * d) % 24) + 24) % 24;
-  const lng = ((((ra - gmst * 15) % 360) + 540) % 360) - 180;
-  return { lat, lng };
-}
 
 const nightTexture = new THREE.TextureLoader().load('/img/earth-night.jpg');
 nightTexture.generateMipmaps = false;
