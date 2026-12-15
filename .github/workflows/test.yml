@@ -1,0 +1,21 @@
+# Runs the automated tests every time code is pushed to GitHub or a pull
+# request is opened. Results show as a green check or red X next to each
+# commit on GitHub.
+
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest      # a fresh Linux computer GitHub lends us
+    steps:
+      - uses: actions/checkout@v4          # 1. download the code
+      - uses: actions/setup-node@v4        # 2. install Node.js (runs JavaScript)
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci                        # 3. install the project's libraries
+      - run: npm test                      # 4. run every test in the test folder
