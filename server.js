@@ -564,8 +564,11 @@ loadIpDatabases().then(() => {
     }
     // Save the new list so a restart doesn't have to download it again.
     try {
-      if (await cache.save('abuseipdb', store.abuseipdb.events)) console.log('[abuseipdb] saved to KV');
+      const ok = await cache.save('abuseipdb', store.abuseipdb.events);
+      store.abuseipdb.saved = ok ? `saved to KV at ${new Date().toISOString()}` : 'KV is not set up';
+      console.log(`[abuseipdb] ${store.abuseipdb.saved}`);
     } catch (err) {
+      store.abuseipdb.saved = err.message;
       console.error(`[abuseipdb] ${err.message}`);
     }
   };
@@ -579,9 +582,11 @@ async function startAbuse(abuse) {
   try {
     saved = await cache.load('abuseipdb');
   } catch (err) {
+    store.abuseipdb.saved = err.message;
     console.error(`[abuseipdb] ${err.message}`);
   }
   if (saved && Array.isArray(saved.data)) {
+    store.abuseipdb.saved = `loaded from KV (saved at ${saved.savedAt})`;
     store.abuseipdb.events = saved.data;
     store.abuseipdb.updated = saved.savedAt;
     console.log(`[abuseipdb] loaded ${saved.data.length} events saved at ${saved.savedAt}`);
@@ -613,7 +618,7 @@ app.get('/api/events', (req, res) => {
     : Object.values(store).flatMap((v) => v.events);
   const sources = {};
   for (const [k, v] of Object.entries(store)) {
-    sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error, error: v.error ? v.error.slice(0, 300) : undefined };
+    sources[k] = { count: v.events.length, updated: v.updated, ok: !v.error, error: v.error ? v.error.slice(0, 300) : undefined, saved: v.saved };
   }
   res.set('Cache-Control', 'public, max-age=60');
   res.json({ demo: DEMO, generated: new Date().toISOString(), sources, events });
