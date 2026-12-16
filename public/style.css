@@ -137,3 +137,4 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   .details { left: 16px; right: 16px; width: auto; bottom: 16px; max-height: 55vh; transform: none; }
   .note { display: none; }
 }
+.pin-tip { position: fixed; z-index: 6; pointer-events: none; color: var(--text, #e6f1ff); }

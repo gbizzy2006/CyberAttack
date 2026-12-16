@@ -23,6 +23,7 @@ const isPhone = window.matchMedia('(max-width: 760px)');
 const feedMax = () => (isPhone.matches ? 3 : 6);
 
 let events = [];
+let pinSig = '';
 let queue = [];
 let shown = 0;
 let arcs = [];
@@ -45,10 +46,13 @@ const globe = new Globe(el)
   .pointLat((d) => d.from.lat)
   .pointLng((d) => d.from.lng)
   .pointColor((d) => COLORS[d.source])
-  .pointAltitude((d) => (d.source === 'radar' ? 0.02 + Math.min(0.12, d.weight / 100) : 0.012))
+  .pointAltitude(pinHeight)
   .pointRadius((d) => (d.source === 'radar' ? 0.18 : 0.11)) // pin width
-  .pointLabel((d) => tip(d))
-  .onPointClick((d) => showDetails(d))
+  .pointResolution(6) // 6-sided sticks: look the same, half the work
+  // Draw all pins as one object instead of ~1,000 separate ones. This is
+  // the biggest speed-up on slower computers. Hover and click are handled
+  // by pinAt() below, since merged pins can't detect the mouse themselves.
+  .pointsMerge(true)
   .pointsTransitionDuration(0)
   // attack arcs
   .arcStartLat((d) => d.from.lat)
@@ -70,12 +74,90 @@ const globe = new Globe(el)
   .ringMaxRadius(4)
   .ringAltitude(0.006)
   .ringPropagationSpeed(3)
-  .ringRepeatPeriod(700);
+  .ringRepeatPeriod(700)
+  .ringResolution(32);
+
+// High-resolution screens can have 4x the pixels to draw. Past 1.5x the
+// difference is hard to see, so cap it there.
+globe.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+
+function pinHeight(d) {
+  return d.source === 'radar' ? 0.02 + Math.min(0.12, d.weight / 100) : 0.012;
+}
 
 globe.controls().autoRotate = true;
 globe.controls().autoRotateSpeed = 0.35;
 globe.pointOfView({ lat: 25, lng: 10, altitude: 2.3 });
 el.addEventListener('pointerdown', () => { globe.controls().autoRotate = false; });
+
+// ------------------------------------------------------- pin hover/click
+// Find the pin under the mouse: project each pin's stick onto the screen
+// and pick the closest one within a few pixels.
+
+const PICK_PX = 10;
+const pinTip = document.createElement('div');
+pinTip.className = 'globe-tip pin-tip';
+pinTip.hidden = true;
+document.body.appendChild(pinTip);
+
+function distToSegment(x, y, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len)) : 0;
+  return Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy));
+}
+
+function pinAt(x, y) {
+  const cam = globe.camera().position;
+  const r2 = globe.getGlobeRadius() ** 2;
+  let best = null;
+  let bestDist = PICK_PX;
+  for (const d of events) {
+    // Skip pins on the far side of the Earth.
+    const p = globe.getCoords(d.from.lat, d.from.lng, 0);
+    if (p.x * cam.x + p.y * cam.y + p.z * cam.z < r2) continue;
+    const base = globe.getScreenCoords(d.from.lat, d.from.lng, 0);
+    const top = globe.getScreenCoords(d.from.lat, d.from.lng, pinHeight(d));
+    const dist = distToSegment(x, y, base, top);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = d;
+    }
+  }
+  return best;
+}
+
+function localXY(e) {
+  const box = el.getBoundingClientRect();
+  return [e.clientX - box.left, e.clientY - box.top];
+}
+
+let hoverFrame = 0;
+el.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    const d = e.buttons ? null : pinAt(...localXY(e));
+    el.style.cursor = d ? 'pointer' : '';
+    pinTip.hidden = !d;
+    if (d) {
+      pinTip.innerHTML = `<b>${esc(d.type)}</b><br>${esc(d.to ? `${d.from.name} → ${d.to.name}` : place(d.from))}`;
+      pinTip.style.left = `${e.clientX + 14}px`;
+      pinTip.style.top = `${e.clientY + 14}px`;
+    }
+  });
+});
+el.addEventListener('pointerleave', () => { pinTip.hidden = true; });
+
+// A click is a press and release without dragging the globe.
+let pressAt = null;
+el.addEventListener('pointerdown', (e) => { pressAt = [e.clientX, e.clientY]; });
+el.addEventListener('pointerup', (e) => {
+  if (!pressAt || Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 6) return;
+  const d = pinAt(...localXY(e));
+  if (d) showDetails(d);
+});
 
 // ------------------------------------------------------- day and night
 // Works out where the sun is overhead right now, then darkens the other
@@ -186,11 +268,6 @@ function place(p) {
   return p.city && p.city !== p.name ? `${p.city}, ${p.name}` : p.name;
 }
 
-function tip(d) {
-  const where = d.to ? `${d.from.name} → ${d.to.name}` : place(d.from);
-  return `<div class="globe-tip"><b>${esc(d.type)}</b><br>${esc(where)}</div>`;
-}
-
 function timeAgo(iso) {
   const t = Date.parse(iso);
   if (!t) return '';
@@ -295,16 +372,22 @@ function tick() {
   rings.push({ lat: d.from.lat, lng: d.from.lng, color, until: now + 2200 });
   if (d.to) {
     arcs.push({ ...d, until: now + 2600 });
-    setTimeout(() => rings.push({ lat: d.to.lat, lng: d.to.lng, color, until: Date.now() + 1800 }), 1400);
+    setTimeout(() => {
+      rings.push({ lat: d.to.lat, lng: d.to.lng, color, until: Date.now() + 1800 });
+      globe.ringsData(rings);
+    }, 1400);
+    globe.arcsData(arcs);
   }
-  prune();
+  globe.ringsData(rings);
 }
 
+// Remove finished arcs and rings, and only redraw if something was removed.
 function prune() {
   const now = Date.now();
-  arcs = arcs.filter((a) => a.until > now);
-  rings = rings.filter((r) => r.until > now);
-  globe.arcsData(arcs).ringsData(rings);
+  const a = arcs.filter((x) => x.until > now);
+  const r = rings.filter((x) => x.until > now);
+  if (a.length !== arcs.length) globe.arcsData((arcs = a));
+  if (r.length !== rings.length) globe.ringsData((rings = r));
 }
 
 setInterval(tick, TICK_MS);
@@ -489,10 +572,16 @@ async function load() {
     const res = await fetch('/api/events', { cache: 'no-store' });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
-    events = data.events || [];
-    queue = [];
-    globe.pointsData(events);
-    renderInsights();
+    // Only rebuild the pins when the data actually changed.
+    const next = data.events || [];
+    const sig = next.map((e) => e.id).join('|');
+    if (sig !== pinSig) {
+      pinSig = sig;
+      events = next;
+      queue = [];
+      globe.pointsData(events);
+      renderInsights();
+    }
 
     document.getElementById('demo-banner').hidden = !data.demo;
     document.getElementById('stat-total').textContent = events.length.toLocaleString();
